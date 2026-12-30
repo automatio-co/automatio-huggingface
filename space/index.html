@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automatio Agent</title>
+<meta name="description" content="Give an AI agent a task in plain words, or search and read the web, with your own Automatio key.">
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d9dce3, #343a46); --soft: light-dark(#5b6270, #a3abba); --box: light-dark(#fff, #171a21); --go: #5b3df5; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 28px 20px 48px; max-width: 820px; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#f7f8fa, #0f1116); }
+h1 { margin: 0 0 6px; font-size: 26px; }
+p { margin: 0 0 14px; }
+a { color: light-dark(#4a2fe0, #a99bff); }
+.soft { color: var(--soft); font-size: 14px; }
+label { display: block; margin: 14px 0 5px; font-weight: 600; font-size: 14px; }
+input, textarea, select { width: 100%; padding: 10px 12px; font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 8px; }
+textarea { min-height: 110px; resize: vertical; }
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 24px 0 0; }
+nav button { padding: 8px 14px; font: inherit; font-size: 15px; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+nav button[aria-selected=true] { background: var(--box); border-color: var(--go); font-weight: 600; }
+form > button { margin-top: 14px; padding: 10px 22px; font: inherit; font-weight: 600; color: #fff; background: var(--go); border: 0; border-radius: 8px; cursor: pointer; }
+form > button:disabled { opacity: .55; cursor: default; }
+#state { min-height: 24px; margin: 18px 0 8px; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+#state.bad { color: light-dark(#b3261e, #ff9a92); }
+#out:not(:empty) { padding: 16px; background: var(--box); border: 1px solid var(--line); border-radius: 8px; }
+#out .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+#out img { display: block; max-width: 100%; border-radius: 6px; }
+#out li { margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<h1>Automatio Agent</h1>
+<p>Give an AI agent a task in plain words and read its answer here. Or search the web, read a page, take a screenshot.</p>
+<label for="key">Your Automatio API key</label>
+<input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="aut_...">
+<p class="soft">No key yet? <a href="https://automatio.ai/integrations?tab=api-keys" target="_blank" rel="noopener">Create one</a>. An account is free to start, with 1,000 credits and no card. For tasks, allow agent runs for the key. Your browser sends the key straight to automatio.ai; this page does not store it.</p>
+
+<nav role="tablist">
+  <button role="tab" data-tab="task">Run a task</button>
+  <button role="tab" data-tab="search">Search the web</button>
+  <button role="tab" data-tab="page">Read a page</button>
+  <button role="tab" data-tab="shot">Take a screenshot</button>
+</nav>
+
+<form data-form="task">
+  <label for="goal">Task</label>
+  <textarea id="goal" required placeholder="Find three quiet cafes in Tallinn with power sockets. For each, give the address, the opening hours and the page you read it on."></textarea>
+  <button>Run</button>
+</form>
+<form data-form="search" hidden>
+  <label for="query">Search</label>
+  <input id="query" required>
+  <label for="country">Country, two letters (may stay empty)</label>
+  <input id="country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="ee">
+  <button>Search</button>
+</form>
+<form data-form="page" hidden>
+  <label for="address">Address</label>
+  <input id="address" type="url" required placeholder="https://example.com">
+  <button>Read</button>
+</form>
+<form data-form="shot" hidden>
+  <label for="picture">Address</label>
+  <input id="picture" type="url" required placeholder="https://example.com">
+  <label for="device">Device</label>
+  <select id="device"><option>desktop</option><option>tablet</option><option>mobile</option></select>
+  <button>Take it</button>
+</form>
+
+<div id="state" role="status"></div>
+<div id="out"></div>
+<p class="soft" style="margin-top:28px">Calls spend credits of your account: a search or a page 1 credit, a screenshot 2, a task what the agent uses.
+<a href="https://automatio.ai" target="_blank" rel="noopener">Website</a> · <a href="https://automatio.ai/pricing" target="_blank" rel="noopener">Prices</a> · <a href="https://automatio.ai/api-docs" target="_blank" rel="noopener">API</a> · <a href="https://automatio.ai/privacy" target="_blank" rel="noopener">Privacy</a></p>
+
+<script>
+const API = "https://automatio.ai/api/v1";
+const $ = (id) => document.getElementById(id);
+const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
+const make = (tag, props, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
+const link = (url) => make("a", { href: url, target: "_blank", rel: "noopener", textContent: url });
+const isWeb = (url) => typeof url === "string" && /^https?:\/\//.test(url);
+
+function show(message, bad = false) { $("state").textContent = message; $("state").className = bad ? "bad" : ""; }
+
+// `again`: the call costs nothing when it is repeated.
+async function call(method, path, body, again) {
+  const key = $("key").value.trim();
+  if (!key) { $("key").focus(); throw new Error("Enter your API key first."); }
+  for (let attempt = 1; ; attempt++) {
+    let answer, data = {};
+    try {
+      answer = await fetch(API + path, {
+        method, credentials: "omit", redirect: "error",
+        headers: { Authorization: `Bearer ${key}`, ...(body && { "Content-Type": "application/json" }) },
+        body: body && JSON.stringify(body),
+      });
+      data = await answer.json().catch(() => ({}));
+    } catch {
+      if (!again || attempt === 3) throw new Error("Automatio could not be reached. Try again in a minute.");
+    }
+    if (answer?.ok) return data;
+    const wait = answer?.status === 429 || (again && (!answer || answer.status >= 500));
+    if (!wait || attempt === 3) throw new Error([data.error || "The call was refused.", data.remedy?.action].filter(Boolean).join(" "));
+    await pause(3 * attempt);
+  }
+}
+async function tool(name, params) {
+  const { success, data, error } = await call("POST", `/tools/${name}`, params, false);
+  if (success === false || !data) throw new Error(error || "Automatio returned no data.");
+  return data;
+}
+
+const run = {
+  async task() {
+    const goal = $("goal").value.trim();
+    // One value for this click: a repeat after a network failure returns the same task.
+    const { jobId } = await call("POST", "/agent", { goal, idempotencyKey: `huggingface-${crypto.randomUUID()}` }, true);
+    const begin = Date.now();
+    for (;;) {
+      const task = await call("GET", `/agent/${encodeURIComponent(jobId)}`, null, true);
+      const facts = `${Math.round((Date.now() - begin) / 1000)} s, ${task.creditsSpent || 0} credits. Task id: ${jobId}`;
+      if (task.status === "running") { show(`Working, ${facts}`); await pause(4); continue; }
+      const text = task.result || (task.status === "awaiting_input"
+        ? "The agent asks you something. Open the conversation in Automatio to answer."
+        : task.resultWithheld ? "The answer is shown only in Automatio, because the task used Google data of the key's owner." : "The task ended without a text.");
+      $("out").append(make("pre", { className: "text", textContent: text }));
+      return `${task.status === "awaiting_input" ? "Waiting for you" : task.status[0].toUpperCase() + task.status.slice(1)}, ${facts}`;
+    }
+  },
+  async search() {
+    const country = $("country").value.trim().toLowerCase();
+    const { results = [] } = await tool("web_search", { query: $("query").value.trim(), ...(country && { country }) });
+    const found = results.filter((r) => isWeb(r.url));
+    if (found.length) $("out").append(make("ol", {}, ...found.map((r) => make("li", {}, make("strong", { textContent: r.title || r.url }), make("br"), link(r.url), make("br"), r.description || ""))));
+    return found.length === 1 ? "1 result" : `${found.length} results`;
+  },
+  async page() {
+    const { title, content } = await tool("web_read_url", { url: $("address").value.trim() });
+    $("out").append(make("pre", { className: "text", textContent: content || "The page has no text." }));
+    return title || "Read";
+  },
+  async shot() {
+    const { title, screenshotUrl } = await tool("web_screenshot", { url: $("picture").value.trim(), device: $("device").value });
+    if (!isWeb(screenshotUrl)) throw new Error("Automatio returned no picture.");
+    $("out").append(make("img", { src: screenshotUrl, alt: `Screenshot of ${title || "the page"}` }));
+    return title || "Taken";
+  },
+};
+
+const forms = [...document.querySelectorAll("form")], tabs = [...document.querySelectorAll("[role=tab]")];
+let busy = false;
+function choose(name) {
+  if (busy) return;
+  tabs.forEach((t) => t.setAttribute("aria-selected", t.dataset.tab === name));
+  forms.forEach((f) => { f.hidden = f.dataset.form !== name; });
+  $("out").replaceChildren(); show("");
+}
+tabs.forEach((t) => t.addEventListener("click", () => choose(t.dataset.tab)));
+forms.forEach((form) => form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll("form > button, nav button").forEach((b) => { b.disabled = true; });
+  $("out").replaceChildren(); show("Working");
+  try { show(await run[form.dataset.form]()); }
+  catch (error) { show(error.message, true); }
+  finally { busy = false; document.querySelectorAll("form > button, nav button").forEach((b) => { b.disabled = false; }); }
+}));
+choose("task");
+</script>
+</body>
+</html>

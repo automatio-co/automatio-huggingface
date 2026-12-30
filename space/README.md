@@ -3,9 +3,8 @@ title: Automatio Agent
 emoji: 🔎
 colorFrom: gray
 colorTo: blue
-sdk: gradio
-sdk_version: 6.34.0
-app_file: app.py
+sdk: static
+app_file: index.html
 pinned: true
 license: mit
 short_description: Give an AI agent a task, or search and read the web
@@ -21,7 +20,7 @@ Give an [Automatio](https://automatio.ai) agent a task in plain words and read i
 
 You need your own API key. An account is free to start, with 1,000 credits and no card: make a key at [automatio.ai/integrations](https://automatio.ai/integrations?tab=api-keys). For tasks, allow agent runs for the key.
 
-**Your key:** it is sent to this Space for each call and from here to automatio.ai. The code does not store it or write it to a log. You can read the code in the Files tab, or duplicate the Space and use your own copy.
+**Your key:** your browser sends it straight to automatio.ai. The page does not store it, and it does not pass through Hugging Face. The whole page is `index.html` in the Files tab.
 
 ## As a tool in smolagents
 
